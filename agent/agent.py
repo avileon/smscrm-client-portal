@@ -27,6 +27,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+for _s in (sys.stdout, sys.stderr):  # Hebrew output on cp1252 consoles/pipes
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 FROZEN = getattr(sys, "frozen", False)
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent   # config/session live here
 RES = Path(getattr(sys, "_MEIPASS", HERE))                                                       # bundled read-only files
