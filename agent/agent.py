@@ -33,6 +33,14 @@ for _s in (sys.stdout, sys.stderr):  # Hebrew output on cp1252 consoles/pipes
     except Exception:
         pass
 
+if os.name == "nt":  # UTF-8 console code page
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        ctypes.windll.kernel32.SetConsoleCP(65001)
+    except Exception:
+        pass
+
 FROZEN = getattr(sys, "frozen", False)
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent   # config/session live here
 RES = Path(getattr(sys, "_MEIPASS", HERE))                                                       # bundled read-only files
@@ -197,7 +205,7 @@ class CrmClient:
         self._browser = self._launch(self.headless)
         state = HERE / self.cfg["session_file"]
         if not state.exists():
-            raise RuntimeError("No saved smscrm session. Run: login")
+            raise RuntimeError("No saved smscrm session. Run option 1 (login)")
         self._ctx = self._browser.new_context(storage_state=str(state), locale="he-IL")
         self._ctx.set_default_timeout(30000)
         self._page = self._ctx.new_page()
@@ -310,7 +318,8 @@ def cmd_login(args, cfg):
     ctx = b.new_context(storage_state=str(state) if state.exists() else None, locale="he-IL")
     page = ctx.new_page()
     page.goto(cfg["base_url"] + "/Dashboard")
-    print("\n>>> התחבר/י ל-smscrm בחלון שנפתח. כשהדשבורד מופיע - הסשן נשמר. אפשר לסגור את החלון.\n")
+    print("\n>>> A browser window opened. Log in to smscrm there.")
+    print(">>> When the dashboard shows, the session is saved automatically. Then close that window.\n")
     saved = False
     while not page.is_closed():
         try:
@@ -318,7 +327,7 @@ def cmd_login(args, cfg):
             if "/Dashboard" in page.url or "/entities" in page.url:
                 ctx.storage_state(path=str(state))
                 if not saved:
-                    print("✔ session saved:", state)
+                    print("[OK] session saved:", state)
                     saved = True
         except Exception:
             break
@@ -327,20 +336,44 @@ def cmd_login(args, cfg):
     finally:
         crm._pw and crm._pw.stop()
     if not saved:
-        print("✖ לא נשמר סשן (לא הגעת לדשבורד)")
+        print("[!] No session saved (dashboard was not reached)")
+
+
+def ensure_session(cfg, mock):
+    if not mock and not (HERE / cfg["session_file"]).exists():
+        print("No saved smscrm session yet - opening login first.")
+        cmd_login(None, cfg)
+        if not (HERE / cfg["session_file"]).exists():
+            raise RuntimeError("Login not completed")
 
 
 def cmd_lookup(args, cfg):
+    ensure_session(cfg, args.mock)
     crm = CrmClient(cfg, mock=args.mock, debug=args.debug)
     crm.start()
     try:
         il = valid_il_id(args.id)
-        print(json.dumps(crm.lookup(il) if il else {"error": "bad id"}, ensure_ascii=False, indent=2))
+        if not il:
+            print("Invalid ID number (checksum)")
+            return
+        res = crm.lookup(il)
+        out = HERE / "lookup_result.json"
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not res:
+            print("Customer not found in smscrm")
+        else:
+            print(f"Customer found: {len(res['policies'])} policies, phone ends {digits(res['customer'].get('phone'))[-4:] or '----'}")
+            for p in res["policies"]:
+                print(f"  - {p['policy_no'] or '(no number)'}  end={p['end'] or '-'}  premium={p['premium'] or '-'}  {p['status'] == 'פעילה' and 'active' or 'archived'}")
+        print(f"Full result (Hebrew): {out}")
+        if args.debug:
+            print(f"Raw smscrm data: {HERE / 'debug'}")
     finally:
         crm.close()
 
 
 def cmd_serve(args, cfg):
+    ensure_session(cfg, args.mock)
     crm = CrmClient(cfg, mock=args.mock)
     crm.start()
     hits: dict[str, list[float]] = {}
@@ -399,9 +432,10 @@ def cmd_worker(args, cfg):
     import requests
     w = cfg["worker"]
     if not w.get("agent_key"):
-        sys.exit("worker.agent_key missing in config.json (WP > Settings > אזור אישי – smscrm)")
+        sys.exit("worker.agent_key missing in config.json (WP > Settings > smscrm portal)")
     base = w["site_url"].rstrip("/") + "/wp-json/insfm-portal/v1/agent"
     hdr = {"X-Agent-Key": w["agent_key"]}
+    ensure_session(cfg, args.mock)
     crm = CrmClient(cfg, mock=args.mock)
     crm.start()
     log.info("worker polling %s every %ss (mock=%s)", base, w.get("poll_seconds", 3), args.mock)
@@ -431,15 +465,15 @@ def menu() -> list[str]:
     print("""
   smscrm agent
   ------------
-  1  התחברות ל-smscrm (פעם אחת)
-  2  דמו - נתוני דוגמה
-  3  דמו - נתונים אמיתיים מ-smscrm (מקומי בלבד)
-  4  בדיקת לקוח לפי ת.ז (JSON)
-  5  worker - חיבור לאתר
+  1  Login to smscrm (once)
+  2  Demo - sample data          (opens portal in browser)
+  3  Demo - real smscrm data     (local only, opens portal in browser)
+  4  Check one customer by ID number
+  5  Worker - connect to website
 """)
-    c = input("בחירה: ").strip()
+    c = input("Choose 1-5: ").strip()
     if c == "4":
-        return ["lookup", "--id", input("ת.ז: ").strip(), "--debug"]
+        return ["lookup", "--id", input("ID number: ").strip(), "--debug"]
     return {"1": ["login"], "2": ["serve", "--mock"], "3": ["serve"], "5": ["worker"]}.get(c, ["serve", "--mock"])
 
 
@@ -458,10 +492,10 @@ def main():
     except Exception as e:
         log.error("%s", e)
         if FROZEN and not sys.argv[1:]:
-            input("\nEnter לסגירה")
+            input("\nPress Enter to close")
         raise SystemExit(1)
-    if FROZEN and not sys.argv[1:] and args.cmd == "lookup":
-        input("\nEnter לסגירה")
+    if FROZEN and not sys.argv[1:] and args.cmd in ("lookup", "login"):
+        input("\nPress Enter to close")
 
 
 if __name__ == "__main__":
