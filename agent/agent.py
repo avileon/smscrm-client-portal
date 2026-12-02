@@ -161,14 +161,21 @@ def parse_policies(payload, include_archived=True) -> list[dict]:
         archived = it.get("item_Is_Archive") == 1 or it.get("item_Is_Exist") == 0
         if archived and not include_archived:
             continue
+        st = it.get("itemGenStatus")
+        prem = str(it.get("itemGenPremia") or "").strip()
+        try:
+            prem = f"{float(prem):.2f}".rstrip("0").rstrip(".") if prem else ""
+        except ValueError:
+            prem = digits(prem)
         out.append({
             "company": (it.get("shM_HEVRA") or "").strip(),
             "type": (it.get("shem_Pol") or it.get("shM_KRN") or "").strip(),
             "policy_no": (it.get("itemPolNum") or "").strip(),
-            "status": "הסתיימה" if archived else "פעילה",
+            "status": "הסתיימה" if archived else ("פעילה" if st in (1, None) else "לא פעילה"),
+            "date": iso_date(it.get("itemGenExp")),   # meaning not confirmed (start vs end) -> shown neutrally
             "start": "",
-            "end": iso_date(it.get("itemGenExp")),
-            "premium": digits(str(it.get("itemGenPremia") or "").split(".")[0]) or "",
+            "end": "",
+            "premium": prem,
             "asset": "",
         })
     return out

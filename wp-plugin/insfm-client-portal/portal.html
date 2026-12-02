@@ -134,7 +134,7 @@
     <div class="stats">
       <div class="stat"><b id="sActive">0</b><span>פוליסות פעילות</span></div>
       <div class="stat"><b id="sPrem">₪0</b><span>סה״כ פרמיה חודשית</span></div>
-      <div class="stat warn"><b id="sSoon">0</b><span>מתחדשות ב-60 הימים הקרובים</span></div>
+      <div class="stat"><b id="sSoon">0</b><span>חברות ביטוח</span></div>
     </div>
 
     <div class="chips" id="chips"></div>
@@ -233,7 +233,7 @@
   const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
   function state(p){
-    const ended = /הסתיימ|בוטל|לא פעיל|מבוטל/.test(p.status||"") || (p.end && new Date(p.end) < new Date());
+    const ended = /הסתיימ|בוטל|לא פעיל|מבוטל/.test(p.status||"") || (p.end && new Date(p.end) < new Date());  // p.date is informational only
     if (ended) return "ended";
     if (p.end){ const d=(new Date(p.end)-new Date())/DAY; if (d>=0 && d<=60) return "soon"; }
     return "active";
@@ -247,8 +247,8 @@
     $("meta").textContent = `ת.ז ${res.customer.id_masked} · עודכן ${new Date(res.fetched_at).toLocaleString("he-IL",{dateStyle:"short",timeStyle:"short"})}` + (res.customer.agent?` · הסוכן/ת שלך: ${res.customer.agent}`:"");
     const act = res.policies.filter(p=>state(p)!=="ended");
     $("sActive").textContent = act.length;
-    $("sPrem").textContent = "₪" + act.reduce((a,p)=>a+num(p.premium),0).toLocaleString("he-IL");
-    $("sSoon").textContent = res.policies.filter(p=>state(p)==="soon").length;
+    $("sPrem").textContent = "₪" + act.reduce((a,p)=>a+num(p.premium),0).toLocaleString("he-IL",{maximumFractionDigits:2});
+    $("sSoon").textContent = new Set(res.policies.map(p=>p.company).filter(Boolean)).size;
     const cats = ["הכל",...new Set(res.policies.map(p=>cat(p.type||"")))];
     $("chips").innerHTML = cats.map(c=>`<button class="chip${c===FILTER?" on":""}" data-c="${c}">${c==="הכל"?"הכל":ICON[c]+" "+c}</button>`).join("");
     $("chips").querySelectorAll(".chip").forEach(b=>b.onclick=()=>{FILTER=b.dataset.c; render(DATA);});
@@ -268,11 +268,12 @@
         <div class="pol-h"><div class="ico">${ICON[c]}</div><div><h3>${esc(p.type)}</h3><small>${esc(p.company)}</small></div>${badge}</div>
         <dl>
           <dt>מס׳ פוליסה</dt><dd class="ltr">${esc(p.policy_no)}</dd>
-          <dt>${p.start?"תקופה":"בתוקף עד"}</dt><dd>${p.start?fmtD(p.start)+" – ":""}${p.end?fmtD(p.end):"ללא הגבלה"}</dd>
+          ${p.start||p.end?`<dt>${p.start?"תקופה":"בתוקף עד"}</dt><dd>${p.start?fmtD(p.start)+" – ":""}${p.end?fmtD(p.end):"ללא הגבלה"}</dd>`:""}
+          ${p.date?`<dt>תאריך</dt><dd>${fmtD(p.date)}</dd>`:""}
           ${p.asset?`<dt>פרטים</dt><dd>${esc(p.asset)}</dd>`:""}
         </dl>
         <div class="pol-f">
-          <div class="prem">${num(p.premium)?"₪"+num(p.premium).toLocaleString("he-IL"):"—"} <small>${num(p.premium)?"לחודש":""}</small></div>
+          <div class="prem">${num(p.premium)?"₪"+num(p.premium).toLocaleString("he-IL",{maximumFractionDigits:2}):"—"} <small>${num(p.premium)?"לחודש":""}</small></div>
           <a class="link" target="_blank" rel="noopener" href="https://wa.me/${AGENT_PHONE}?text=${msg}">שאלה על הפוליסה ←</a>
         </div>
       </article>`;
