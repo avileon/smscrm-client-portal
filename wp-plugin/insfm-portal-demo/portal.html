@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>האזור האישי · הפוליסות שלי</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0f1b2d; --muted:#5b6b82; --line:#e3e8f0; --bg:#f4f6fa; --card:#fff;
+    --brand:#0d3b66; --brand-2:#14a89b; --warn:#d97706; --bad:#b42318; --ok:#067647;
+    --r:16px; --sh:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Heebo,system-ui,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+  button,input{font:inherit}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+
+  header{background:linear-gradient(135deg,var(--brand),#12507f);color:#fff}
+  header .wrap{display:flex;align-items:center;justify-content:space-between;height:68px}
+  .logo{font-weight:800;font-size:20px;letter-spacing:.3px;display:flex;align-items:center;gap:10px}
+  .logo i{width:34px;height:34px;border-radius:10px;background:var(--brand-2);display:grid;place-items:center;font-style:normal}
+  .demo-badge{font-size:12px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);padding:3px 10px;border-radius:99px}
+  .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:10px;padding:7px 14px;cursor:pointer}
+
+  /* login */
+  #login{min-height:calc(100vh - 68px);display:grid;place-items:center;padding:40px 20px}
+  .login-card{background:var(--card);border-radius:22px;box-shadow:var(--sh);width:100%;max-width:430px;padding:34px 30px}
+  .login-card h1{margin:0 0 4px;font-size:26px}
+  .login-card p.sub{margin:0 0 24px;color:var(--muted)}
+  label{display:block;font-weight:500;margin:14px 0 6px;font-size:15px}
+  .field{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;font-size:17px;direction:ltr;text-align:right;outline:none;transition:.15s}
+  .field:focus{border-color:var(--brand-2);box-shadow:0 0 0 4px rgba(20,168,155,.12)}
+  .hint{font-size:13px;color:var(--muted);margin-top:4px}
+  .consent{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);margin:16px 0 4px}
+  .btn{width:100%;margin-top:20px;background:var(--brand);color:#fff;border:0;border-radius:12px;padding:13px;font-size:17px;font-weight:700;cursor:pointer;display:flex;gap:10px;justify-content:center;align-items:center}
+  .btn:disabled{opacity:.6;cursor:wait}
+  .err{background:#fef3f2;color:var(--bad);border:1px solid #fecdca;border-radius:10px;padding:10px 12px;margin-top:14px;font-size:14px;display:none}
+  .spin{width:18px;height:18px;border:2.5px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:s .8s linear infinite;display:none}
+  @keyframes s{to{transform:rotate(360deg)}}
+  .secure{display:flex;gap:6px;align-items:center;justify-content:center;font-size:12px;color:var(--muted);margin-top:18px}
+  .demo-ids{margin-top:16px;background:#f0f9ff;border:1px dashed #7cc4e8;border-radius:10px;padding:10px 12px;font-size:13px;color:#0b4a6f}
+  .demo-ids code{direction:ltr;display:inline-block;background:#fff;padding:0 6px;border-radius:5px;cursor:pointer}
+
+  /* dashboard */
+  #dash{display:none;padding:30px 0 60px}
+  .hello{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:22px}
+  .hello h2{margin:0;font-size:28px}
+  .hello .meta{color:var(--muted);font-size:14px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:24px}
+  .stat{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);padding:18px 20px}
+  .stat b{display:block;font-size:28px;font-weight:800}
+  .stat span{color:var(--muted);font-size:14px}
+  .stat.warn b{color:var(--warn)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .chip{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:6px 14px;cursor:pointer;font-size:14px}
+  .chip.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+  .pol{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);padding:18px 18px 14px;display:flex;flex-direction:column;gap:10px;border-top:4px solid var(--brand-2)}
+  .pol.ended{opacity:.65;border-top-color:#98a2b3}
+  .pol.soon{border-top-color:var(--warn)}
+  .pol-h{display:flex;gap:12px;align-items:center}
+  .ico{width:44px;height:44px;border-radius:12px;background:#ecfdf9;display:grid;place-items:center;font-size:22px;flex:none}
+  .pol-h h3{margin:0;font-size:18px}
+  .pol-h small{color:var(--muted)}
+  .badge{margin-inline-start:auto;font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px;background:#ecfdf3;color:var(--ok);white-space:nowrap}
+  .badge.ended{background:#f2f4f7;color:#475467}
+  .badge.soon{background:#fffaeb;color:var(--warn)}
+  dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}
+  dt{color:var(--muted)} dd{margin:0;font-weight:500}
+  dd.ltr{direction:ltr;text-align:right}
+  .pol-f{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+  .prem{font-weight:800;font-size:18px} .prem small{font-weight:400;color:var(--muted);font-size:13px}
+  .link{color:var(--brand);text-decoration:none;font-weight:700;font-size:14px}
+  .empty{text-align:center;color:var(--muted);padding:40px}
+  .foot{margin-top:30px;font-size:12px;color:var(--muted);text-align:center}
+
+  @media (max-width:720px){.stats{grid-template-columns:1fr}.hello h2{font-size:23px}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="logo"><i>🛡️</i> INSFM <span style="font-weight:400;opacity:.8">· האזור האישי</span></div>
+    <div style="display:flex;gap:10px;align-items:center">
+      <span class="demo-badge" id="modeBadge" hidden></span>
+      <button class="btn-ghost" id="logoutBtn" hidden>יציאה</button>
+    </div>
+  </div>
+</header>
+
+<!-- ============ LOGIN ============ -->
+<section id="login">
+  <form class="login-card" id="loginForm" autocomplete="off" novalidate>
+    <h1>הפוליסות שלי</h1>
+    <p class="sub">צפייה בכל הביטוחים שלך במקום אחד</p>
+
+    <label for="idn">מספר תעודת זהות</label>
+    <input class="field" id="idn" inputmode="numeric" maxlength="9" placeholder="9 ספרות" required>
+
+    <label for="ph4">4 ספרות אחרונות של הטלפון הנייד</label>
+    <input class="field" id="ph4" inputmode="numeric" maxlength="4" placeholder="____" required>
+    <div class="hint">כפי שמופיע אצלנו במערכת</div>
+
+    <label class="consent"><input type="checkbox" id="consent" required>
+      <span>אני מאשר/ת שהנתונים יוצגו לי לצורך צפייה בלבד, בהתאם למדיניות הפרטיות.</span></label>
+
+    <button class="btn" id="go" type="submit"><span class="spin" id="spin"></span><span id="goTxt">כניסה</span></button>
+    <div class="err" id="err"></div>
+
+    <div class="demo-ids" id="demoIds" hidden>
+      מצב הדגמה – לחצו למילוי:<br>
+      <code data-id="123456782" data-p="4567">123456782 / 4567</code>
+      <code data-id="000000018" data-p="4321">000000018 / 4321</code>
+    </div>
+
+    <div class="secure">🔒 החיבור מוצפן · הנתונים אינם נשמרים בדפדפן</div>
+  </form>
+</section>
+
+<!-- ============ DASHBOARD ============ -->
+<section id="dash">
+  <div class="wrap">
+    <div class="hello">
+      <div>
+        <h2 id="hello"></h2>
+        <div class="meta" id="meta"></div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b id="sActive">0</b><span>פוליסות פעילות</span></div>
+      <div class="stat"><b id="sPrem">₪0</b><span>סה״כ פרמיה חודשית</span></div>
+      <div class="stat warn"><b id="sSoon">0</b><span>מתחדשות ב-60 הימים הקרובים</span></div>
+    </div>
+
+    <div class="chips" id="chips"></div>
+    <div class="grid" id="grid"></div>
+
+    <div class="foot">המידע מוצג כפי שהוא רשום במערכת הסוכנות ואינו מהווה תחליף למסמכי הפוליסה. לשאלות – פנו לסוכן/ת שלכם.</div>
+  </div>
+</section>
+
+<script>
+(() => {
+  /* ---------- config / mode ---------- */
+  const WP = window.INSFM_PORTAL || null;               // injected by the WordPress shortcode
+  const AGENT_PHONE = (WP && WP.agentPhone) || "972500000000";
+  const MODE = WP ? "wp" : (location.port === "8765" ? "local" : "mock");
+  const IDLE_MS = 10 * 60 * 1000;
+
+  const $ = id => document.getElementById(id);
+  if (MODE !== "wp") { $("modeBadge").hidden = false; $("modeBadge").textContent = MODE === "local" ? "דמו · סוכן מקומי" : "מצב הדגמה"; $("demoIds").hidden = false; }
+
+  /* ---------- mock data (file opened directly) ---------- */
+  const MOCK = {
+    "123456782": {customer:{name:"ישראל ישראלי",phone:"0501234567",agent:"מעיין"},policies:[
+      {company:"הראל",type:"רכב מקיף",policy_no:"HR-88213470",status:"פעילה",start:"2026-01-01",end:"2026-12-31",premium:"312",asset:"מאזדה 3 · 12-345-67"},
+      {company:"מגדל",type:"דירה",policy_no:"MG-5521093",status:"פעילה",start:"2026-03-15",end:"2027-03-14",premium:"89",asset:"רח' הרצל 10, חיפה"},
+      {company:"הפניקס",type:"בריאות",policy_no:"FX-77410023",status:"פעילה",start:"2023-06-01",end:"",premium:"164",asset:""},
+      {company:"כלל",type:"חיים / ריסק",policy_no:"CL-30098211",status:"פעילה",start:"2021-09-01",end:"2041-08-31",premium:"118",asset:"סכום ביטוח 1,500,000 ₪"},
+      {company:"מנורה",type:"נסיעות לחו\"ל",policy_no:"MN-T-449120",status:"הסתיימה",start:"2026-07-01",end:"2026-07-14",premium:"0",asset:""}]},
+    "000000018": {customer:{name:"דנה כהן",phone:"0527654321",agent:"מעיין"},policies:[
+      {company:"איילון",type:"רכב חובה",policy_no:"AY-1120934",status:"פעילה",start:"2026-01-10",end:"2027-01-09",premium:"145",asset:"טויוטה קורולה · 98-765-43"},
+      {company:"הכשרה",type:"דירה – מבנה",policy_no:"HS-662013",status:"פעילה",start:"2025-05-01",end:"2026-04-30",premium:"61",asset:"משכנתא – בנק לאומי"}]}
+  };
+
+  /* ---------- validation ---------- */
+  function validId(raw){
+    let d = (raw||"").replace(/\D/g,""); if(!d || d.length>9) return null; d = d.padStart(9,"0");
+    let s = 0; for(let i=0;i<9;i++){ let n = +d[i]*((i%2)+1); s += n>9 ? n-9 : n; }
+    return s%10===0 ? d : null;
+  }
+
+  /* ---------- API ---------- */
+  async function lookup(id, phone4){
+    if (MODE === "mock") {
+      await new Promise(r=>setTimeout(r,900));
+      const rec = MOCK[id];
+      if (!rec || rec.customer.phone.slice(-4)!==phone4) return {ok:false,error:"לא נמצאו פרטים התואמים לנתונים שהוזנו"};
+      return {ok:true,customer:{name:rec.customer.name,id_masked:"*****"+id.slice(-4),agent:rec.customer.agent},policies:rec.policies,fetched_at:new Date().toISOString()};
+    }
+    if (MODE === "local") {
+      const r = await fetch("/api/lookup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,phone4})});
+      return r.json();
+    }
+    // WordPress: create job, then poll until the Windows agent answers
+    const r = await fetch(WP.restBase+"/lookup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,phone4})});
+    const j = await r.json();
+    if (!j.job) return {ok:false,error:j.message||j.error||"שגיאה"};
+    const until = Date.now()+45000;
+    while (Date.now()<until){
+      await new Promise(res=>setTimeout(res,1500));
+      const p = await (await fetch(`${WP.restBase}/lookup/${j.job}?token=${encodeURIComponent(j.token)}`,{cache:"no-store"})).json();
+      if (p.status==="done") return p.result;
+      if (p.status==="error") return {ok:false,error:p.error||"שגיאה"};
+    }
+    return {ok:false,error:"המערכת עמוסה כרגע. נסו שוב בעוד דקה"};
+  }
+
+  /* ---------- login ---------- */
+  document.querySelectorAll("#demoIds code").forEach(c=>c.onclick=()=>{ $("idn").value=c.dataset.id; $("ph4").value=c.dataset.p; $("consent").checked=true; });
+  ["idn","ph4"].forEach(k=>$(k).addEventListener("input",e=>e.target.value=e.target.value.replace(/\D/g,"")));
+
+  function showErr(m){ $("err").textContent=m; $("err").style.display=m?"block":"none"; }
+  function busy(b){ $("go").disabled=b; $("spin").style.display=b?"block":"none"; $("goTxt").textContent=b?"מאחזר נתונים…":"כניסה"; }
+
+  $("loginForm").addEventListener("submit", async e=>{
+    e.preventDefault(); showErr("");
+    const id = validId($("idn").value), p4 = $("ph4").value;
+    if (!id) return showErr("מספר תעודת זהות לא תקין");
+    if (!/^\d{4}$/.test(p4)) return showErr("יש להזין 4 ספרות");
+    if (!$("consent").checked) return showErr("יש לאשר את תנאי הצפייה");
+    busy(true);
+    try {
+      const res = await lookup(id,p4);
+      if (!res.ok) return showErr(res.error||"לא נמצאו פרטים");
+      render(res);
+    } catch(err){ showErr("המערכת אינה זמינה כרגע. נסו שוב מאוחר יותר"); }
+    finally { busy(false); }
+  });
+
+  /* ---------- dashboard ---------- */
+  let DATA = null, FILTER = "הכל", idleT;
+  const DAY = 864e5;
+  const cat = t => /רכב/.test(t)?"רכב":/דיר|מבנה|תכול/.test(t)?"דירה":/בריאות|סיעוד/.test(t)?"בריאות":/חיים|ריסק/.test(t)?"חיים":/נסיע|חו"ל/.test(t)?"נסיעות":/פנסי|גמל|השתלמות/.test(t)?"חיסכון":"אחר";
+  const ICON = {רכב:"🚗",דירה:"🏠",בריאות:"🩺",חיים:"❤️",נסיעות:"✈️",חיסכון:"📈",אחר:"📄"};
+  const fmtD = s => { if(!s) return "—"; const d=new Date(s); return isNaN(d)?s:d.toLocaleDateString("he-IL"); };
+  const num = v => parseFloat(String(v||"").replace(/[^\d.]/g,""))||0;
+  const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+  function state(p){
+    const ended = /הסתיימ|בוטל|לא פעיל|מבוטל/.test(p.status||"") || (p.end && new Date(p.end) < new Date());
+    if (ended) return "ended";
+    if (p.end){ const d=(new Date(p.end)-new Date())/DAY; if (d>=0 && d<=60) return "soon"; }
+    return "active";
+  }
+
+  function render(res){
+    DATA = res;
+    $("login").style.display="none"; $("dash").style.display="block"; $("logoutBtn").hidden=false;
+    const first = (res.customer.name||"").split(" ")[0];
+    $("hello").textContent = `שלום ${first} 👋`;
+    $("meta").textContent = `ת.ז ${res.customer.id_masked} · עודכן ${new Date(res.fetched_at).toLocaleString("he-IL",{dateStyle:"short",timeStyle:"short"})}` + (res.customer.agent?` · הסוכן/ת שלך: ${res.customer.agent}`:"");
+    const act = res.policies.filter(p=>state(p)!=="ended");
+    $("sActive").textContent = act.length;
+    $("sPrem").textContent = "₪" + act.reduce((a,p)=>a+num(p.premium),0).toLocaleString("he-IL");
+    $("sSoon").textContent = res.policies.filter(p=>state(p)==="soon").length;
+    const cats = ["הכל",...new Set(res.policies.map(p=>cat(p.type||"")))];
+    $("chips").innerHTML = cats.map(c=>`<button class="chip${c===FILTER?" on":""}" data-c="${c}">${c==="הכל"?"הכל":ICON[c]+" "+c}</button>`).join("");
+    $("chips").querySelectorAll(".chip").forEach(b=>b.onclick=()=>{FILTER=b.dataset.c; render(DATA);});
+    drawGrid(); armIdle();
+  }
+
+  function drawGrid(){
+    const list = DATA.policies
+      .filter(p=>FILTER==="הכל"||cat(p.type||"")===FILTER)
+      .sort((a,b)=>({soon:0,active:1,ended:2}[state(a)]-{soon:0,active:1,ended:2}[state(b)]));
+    if (!list.length){ $("grid").innerHTML='<div class="empty">אין פוליסות להצגה</div>'; return; }
+    $("grid").innerHTML = list.map(p=>{
+      const st = state(p), c = cat(p.type||"");
+      const badge = st==="ended"?'<span class="badge ended">לא פעילה</span>':st==="soon"?'<span class="badge soon">מתחדשת בקרוב</span>':'<span class="badge">פעילה</span>';
+      const msg = encodeURIComponent(`היי, אשמח לפרטים לגבי פוליסה ${p.policy_no} (${p.type})`);
+      return `<article class="pol ${st}">
+        <div class="pol-h"><div class="ico">${ICON[c]}</div><div><h3>${esc(p.type)}</h3><small>${esc(p.company)}</small></div>${badge}</div>
+        <dl>
+          <dt>מס׳ פוליסה</dt><dd class="ltr">${esc(p.policy_no)}</dd>
+          <dt>תקופה</dt><dd>${fmtD(p.start)} – ${p.end?fmtD(p.end):"ללא הגבלה"}</dd>
+          ${p.asset?`<dt>פרטים</dt><dd>${esc(p.asset)}</dd>`:""}
+        </dl>
+        <div class="pol-f">
+          <div class="prem">${num(p.premium)?"₪"+num(p.premium).toLocaleString("he-IL"):"—"} <small>${num(p.premium)?"לחודש":""}</small></div>
+          <a class="link" target="_blank" rel="noopener" href="https://wa.me/${AGENT_PHONE}?text=${msg}">שאלה על הפוליסה ←</a>
+        </div>
+      </article>`;
+    }).join("");
+  }
+
+  /* ---------- session: memory only, idle logout ---------- */
+  function logout(){ DATA=null; FILTER="הכל"; $("grid").innerHTML=""; $("dash").style.display="none"; $("login").style.display="grid"; $("logoutBtn").hidden=true; $("idn").value=""; $("ph4").value=""; clearTimeout(idleT); }
+  function armIdle(){ clearTimeout(idleT); idleT=setTimeout(()=>{ logout(); showErr("נותקת עקב חוסר פעילות"); }, IDLE_MS); }
+  ["click","keydown","scroll"].forEach(ev=>addEventListener(ev,()=>DATA&&armIdle(),{passive:true}));
+  $("logoutBtn").onclick = logout;
+})();
+</script>
+</body>
+</html>
