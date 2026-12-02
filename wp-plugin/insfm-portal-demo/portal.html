@@ -268,7 +268,7 @@
         <div class="pol-h"><div class="ico">${ICON[c]}</div><div><h3>${esc(p.type)}</h3><small>${esc(p.company)}</small></div>${badge}</div>
         <dl>
           <dt>מס׳ פוליסה</dt><dd class="ltr">${esc(p.policy_no)}</dd>
-          <dt>תקופה</dt><dd>${fmtD(p.start)} – ${p.end?fmtD(p.end):"ללא הגבלה"}</dd>
+          <dt>${p.start?"תקופה":"בתוקף עד"}</dt><dd>${p.start?fmtD(p.start)+" – ":""}${p.end?fmtD(p.end):"ללא הגבלה"}</dd>
           ${p.asset?`<dt>פרטים</dt><dd>${esc(p.asset)}</dd>`:""}
         </dl>
         <div class="pol-f">

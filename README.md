@@ -8,30 +8,32 @@
 | תיקייה | מה |
 |---|---|
 | `portal/index.html` | דף האזור האישי (RTL). עובד ב-3 מצבים: פתיחה ישירה = mock, דרך הסוכן = local, דרך WP = production |
-| `agent/agent.py` | הסוכן: `recon` / `lookup` / `serve` / `worker` |
+| `agent/agent.py` | הסוכן: `login` / `lookup` / `serve` / `worker` |
 | `wp-plugin/insfm-client-portal/` | תוסף: REST queue + שורטקוד `[insfm_client_portal]` + הגדרות |
 
-## דמו (5 דק׳, Windows)
-1. `agent\install.bat` (Python 3.10+)
-2. `agent\demo.bat` → נפתח `http://127.0.0.1:8765`
-3. ת.ז `123456782` / טלפון `4567`, או `000000018` / `4321`
+## הסוכן (Windows, בלי Python)
+1. Releases בריפו → להוריד `smscrm-agent.exe` לתיקייה משלו (למשל `D:\smscrm-agent\`).
+2. דאבל-קליק → תפריט:
+   - `1` התחברות ל-smscrm (פעם אחת, בחלון כרום/אדג׳ גלוי → הסשן נשמר ב-`session_state.json`)
+   - `2` דמו עם נתוני דוגמה · `3` דמו עם נתונים אמיתיים (127.0.0.1 בלבד)
+   - `4` בדיקת לקוח לפי ת.ז · `5` worker לאתר
+3. משתמש בכרום/אדג׳ המותקנים — אין הורדת דפדפן.
 
-## חיבור ל-smscrm אמיתי
-1. `setx SMSCRM_USER "..."` · `setx SMSCRM_PASS "..."` (לא בקובץ)
-2. `agent\recon.bat` → דפדפן גלוי. להתחבר, לפתוח לקוח, לשונית פוליסות, לסגור.
-   נשמר ב-`agent\recon\`: צילומים, HTML, וכל תשובות ה-XHR/JSON.
-3. לפי recon לעדכן `config.json`:
-   - אם יש XHR עם פוליסות → `api_capture.url_contains` (יציב יותר מ-DOM)
-   - אחרת `selectors.*` + `column_map`
-   - אם יש URL ישיר ללקוח → `search_url_template`, למשל `https://app.smscrm.co.il/Customer?tz={id}`
-4. בדיקה: `python agent.py lookup --id <ת.ז אמיתית>`
-5. `python agent.py serve` (בלי `--mock`) — דמו על נתונים אמיתיים, מקומי בלבד.
+### איך הסוכן קורא את smscrm
+מפעיל את האפליקציה עצמה עם הסשן השמור, וקורא את ה-JSON שהיא טוענת:
+| דף | תגובה | שימוש |
+|---|---|---|
+| `/entities/EntitiesListGroups` | `Entities/GetEntitiesListByGroup` | ת.ז → `entity_ID` (נשמר בזיכרון 20 דק׳) |
+| `/entities/MainContext/{id}` | `Entities/GetPersonalData` | שם, `entityContactInfo.entity_Mobile_Phone`, אימות `entity_SSN` |
+| | `Insurance/GetInsuranceItems` | `entityItemAndForms[].entityItem`: `shM_HEVRA` חברה · `shem_Pol` מוצר · `itemPolNum` · `itemGenPremia` · `itemGenExp` · `item_Is_Archive` |
+
+`lookup --debug` שומר את ה-JSON הגולמי ב-`debug/` לכיול.
 
 ## Production
 1. להעלות `wp-plugin/insfm-client-portal` ל-`wp-content/plugins`, להפעיל.
 2. הגדרות → "אזור אישי – smscrm": להעתיק מפתח סוכן ל-`config.json → worker.agent_key`, למלא וואטסאפ סוכן.
 3. דף באתר עם `[insfm_client_portal]` (או קישור ישיר `/?insfm-portal=1`).
-4. במחשב: `worker.bat` (ריסטארט אוטומטי). להפעלה עם Windows: Task Scheduler → At log on → `worker.bat`.
+4. במחשב: `smscrm-agent.exe worker`. להפעלה עם Windows: Task Scheduler → At log on → `smscrm-agent.exe worker`.
 5. uPress: להחריג `/?insfm-portal=1` ו-`/wp-json/insfm-portal/*` מקאש.
 
 ## אבטחה / פרטיות
@@ -43,6 +45,6 @@
 - **לפני עלייה לאוויר**: להחליף/להוסיף OTP ב-SMS (ת.ז + 4 ספרות ניתנים לניחוש עבור מי שמכיר את הלקוח). נתוני ביטוח = מידע רגיש לפי תקנות אבטחת מידע; לעדכן מדיניות פרטיות ולוודא שתנאי השימוש של smscrm מתירים אוטומציה.
 
 ## ידוע / פתוח
-- הסלקטורים ב-config הם ניחוש גנרי — חייבים כיול מ-recon.
-- 2FA/קאפצ׳ה בלוגין של smscrm יחייבו כניסה ידנית חד-פעמית (`recon` שומר session).
+- שדות `itemGenStatus`/`item_Type` לא ממופים עדיין (סטטוס נגזר מ-archive + תאריך).
+- סשן שפג → הסוכן מחזיר שגיאה; להריץ שוב התחברות (תפריט 1).
 - התוסף נבדק syntax בלבד, לא מול WP חי.

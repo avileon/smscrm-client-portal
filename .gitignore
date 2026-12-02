@@ -1,0 +1,10 @@
+agent/config.json
+agent/session_state.json
+agent/debug/
+agent/snapshots/
+agent/agent.log
+agent/.venv/
+agent/build/
+agent/dist/
+agent/*.spec
+__pycache__/

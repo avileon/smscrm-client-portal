@@ -1,69 +1,10 @@
 {
-  "_comment": "Copy to config.json. Credentials: prefer env vars SMSCRM_USER / SMSCRM_PASS over storing here.",
-
+  "_comment": "Optional - the agent creates config.json with these defaults on first run.",
   "base_url": "https://app.smscrm.co.il",
-  "login_url": "https://app.smscrm.co.il/",
-  "username": "",
-  "password": "",
+  "browser_channel": "auto",
   "headless": true,
-  "timeout_ms": 20000,
   "session_file": "session_state.json",
-
-  "search_url_template": "",
-
-  "selectors": {
-    "login_user": "input[type=email], input[name*=user i], input[id*=user i], input[name*=mail i]",
-    "login_pass": "input[type=password]",
-    "login_submit": "button[type=submit], input[type=submit], button:has-text('כניסה'), button:has-text('התחבר')",
-    "logged_in_marker": "a[href*=Logout i], text=התנתק, text=יציאה",
-
-    "search_input": "input[placeholder*='חיפוש'], input[type=search]",
-    "search_submit": "",
-    "customer_result": "table tbody tr >> nth=0",
-
-    "customer_name": "",
-    "customer_phone": "",
-
-    "policies_tab": "text=פוליסות",
-    "policies_table": "table:has(th:has-text('פוליסה'))"
-  },
-
-  "api_capture": {
-    "_comment": "Optional. If the CRM loads policies via XHR, set a URL fragment (find it with: agent.py recon). JSON is then used instead of the DOM table.",
-    "url_contains": "",
-    "list_path": ""
-  },
-
-  "column_map": {
-    "חברה": "company",
-    "יצרן": "company",
-    "מבטח": "company",
-    "סוג": "type",
-    "ענף": "type",
-    "מוצר": "type",
-    "מספר פוליסה": "policy_no",
-    "פוליסה": "policy_no",
-    "סטטוס": "status",
-    "מצב": "status",
-    "תחילה": "start",
-    "מתאריך": "start",
-    "סיום": "end",
-    "עד תאריך": "end",
-    "תפוגה": "end",
-    "פרמיה": "premium",
-    "סכום": "premium",
-    "רכב": "asset",
-    "נכס": "asset"
-  },
-
-  "portal": {
-    "verify_phone_last4": true,
-    "rate_limit_per_ip_per_10min": 8
-  },
-
-  "worker": {
-    "site_url": "https://insfm.co.il",
-    "agent_key": "CHANGE-ME-long-random-string",
-    "poll_seconds": 3
-  }
+  "index_ttl_minutes": 20,
+  "portal": { "verify_phone_last4": true, "rate_limit_per_ip_per_10min": 8, "include_archived": true },
+  "worker": { "site_url": "https://insfm.co.il", "agent_key": "", "poll_seconds": 3 }
 }

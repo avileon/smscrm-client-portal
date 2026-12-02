@@ -1,0 +1,38 @@
+name: build-agent-exe
+on:
+  push:
+    branches: [main]
+    paths: ["agent/**", "portal/**", ".github/workflows/build-agent-exe.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        run: pip install -r agent/requirements.txt pyinstaller
+      - name: Build exe
+        working-directory: agent
+        run: >
+          pyinstaller --onefile --console --name smscrm-agent
+          --add-data "../portal/index.html;portal"
+          --add-data "mock_data.json;."
+          --collect-all playwright
+          agent.py
+      - name: Smoke test (mock)
+        working-directory: agent
+        shell: pwsh
+        run: |
+          $out = & .\dist\smscrm-agent.exe lookup --id 123456782 --mock
+          $out
+          if (-not ($out -match "HR-88213470")) { exit 1 }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: agent-v${{ github.run_number }}
+          name: smscrm-agent v${{ github.run_number }}
+          files: agent/dist/smscrm-agent.exe
+          body: "Windows agent. Download smscrm-agent.exe, put it in its own folder, double-click."

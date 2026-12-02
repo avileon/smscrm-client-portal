@@ -1,15 +1,17 @@
 """
-smscrm client-portal agent (Windows / any OS)
+smscrm client-portal agent  (Windows .exe or `python agent.py`)
 
-Modes:
-  python agent.py recon               open a visible browser, log in, record every JSON/XHR + HTML snapshot
-                                      while you click through a customer -> calibrates selectors / API capture
-  python agent.py lookup --id 123456782 [--mock]
-                                      fetch one customer's policies, print JSON
-  python agent.py serve [--mock] [--port 8765]
-                                      local demo: serves ../portal/index.html + /api/lookup on 127.0.0.1
-  python agent.py worker [--mock]     production: polls the WordPress queue (insfm-client-portal plugin),
-                                      answers lookups, posts results back. Outbound HTTPS only, no open ports.
+How it reads smscrm: drives the real web app in a browser (your installed Chrome/Edge, logged-in
+session saved locally) and reads the JSON the app itself loads:
+  /entities/EntitiesListGroups   -> Entities/GetEntitiesListByGroup   (ID number -> entity_ID)
+  /entities/MainContext/{id}     -> Entities/GetPersonalData          (name, mobile)
+                                    Insurance/GetInsuranceItems       (policies)
+
+Commands (double-click the exe with no args for a menu):
+  login                 open a visible browser, log in to smscrm once, session is saved
+  lookup --id 123..     print one customer's policies as JSON  [--mock] [--debug]
+  serve  [--mock]       local demo: portal page + /api/lookup on http://127.0.0.1:8765
+  worker [--mock]       production: poll the WordPress queue (insfm-client-portal plugin)
 """
 from __future__ import annotations
 
@@ -25,8 +27,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-HERE = Path(__file__).resolve().parent
-PORTAL_HTML = HERE.parent / "portal" / "index.html"
+FROZEN = getattr(sys, "frozen", False)
+HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent   # config/session live here
+RES = Path(getattr(sys, "_MEIPASS", HERE))                                                       # bundled read-only files
+PORTAL_HTML = RES / "portal" / "index.html" if FROZEN else HERE.parent / "portal" / "index.html"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,22 +39,36 @@ logging.basicConfig(
 )
 log = logging.getLogger("agent")
 
+DEFAULT_CFG = {
+    "base_url": "https://app.smscrm.co.il",
+    "browser_channel": "auto",          # auto | chrome | msedge | chromium
+    "headless": True,
+    "session_file": "session_state.json",
+    "index_ttl_minutes": 20,
+    "portal": {"verify_phone_last4": True, "rate_limit_per_ip_per_10min": 8, "include_archived": True},
+    "worker": {"site_url": "https://insfm.co.il", "agent_key": "", "poll_seconds": 3},
+}
+
 
 # ---------------------------------------------------------------- helpers
 def load_config() -> dict:
+    cfg = json.loads(json.dumps(DEFAULT_CFG))
     p = HERE / "config.json"
-    if not p.exists():
-        p = HERE / "config.example.json"
-        log.warning("config.json missing - using config.example.json")
-    cfg = json.loads(p.read_text(encoding="utf-8"))
-    cfg["username"] = os.environ.get("SMSCRM_USER") or cfg.get("username", "")
-    cfg["password"] = os.environ.get("SMSCRM_PASS") or cfg.get("password", "")
+    if p.exists():
+        user = json.loads(p.read_text(encoding="utf-8"))
+        for k, v in user.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            elif not k.startswith("_"):
+                cfg[k] = v
+    else:
+        p.write_text(json.dumps(DEFAULT_CFG, ensure_ascii=False, indent=2), encoding="utf-8")
+        log.info("created %s", p)
     return cfg
 
 
-def valid_il_id(raw: str) -> str | None:
-    """Israeli ID checksum. Returns 9-digit normalized ID or None."""
-    d = re.sub(r"\D", "", raw or "")
+def valid_il_id(raw) -> str | None:
+    d = re.sub(r"\D", "", str(raw or ""))
     if not d or len(d) > 9:
         return None
     d = d.zfill(9)
@@ -61,41 +79,122 @@ def valid_il_id(raw: str) -> str | None:
     return d if total % 10 == 0 else None
 
 
-def last4(phone: str) -> str:
-    return re.sub(r"\D", "", phone or "")[-4:]
+def digits(s) -> str:
+    return re.sub(r"\D", "", str(s or ""))
 
 
 def mask_id(i: str) -> str:
     return "*****" + i[-4:]
 
 
+def iso_date(s) -> str:
+    """'31/12/2026' | '2026-12-31T00:00:00' | '31.12.2026' -> '2026-12-31'"""
+    s = str(s or "").strip()
+    if not s or s.startswith("0001") or s.lower() == "none":
+        return ""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return m.group(0)
+    m = re.match(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", s)
+    if m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    return s
+
+
+# ---------------------------------------------------------------- smscrm parsing
+def walk(o):
+    if isinstance(o, dict):
+        yield o
+        for v in o.values():
+            yield from walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from walk(v)
+
+
+def index_entities(payload) -> dict[str, int]:
+    """Any dict with entity_ID + a field holding a valid Israeli ID -> {id9: entity_ID}."""
+    out = {}
+    for d in walk(payload):
+        if "entity_ID" not in d:
+            continue
+        cands = [v for k, v in d.items() if re.search(r"ssn|tz|teudat|id_?num", k, re.I)]
+        cands += [v for v in d.values() if isinstance(v, str) and 5 <= len(digits(v)) <= 9 and digits(v) == v.strip()]
+        for c in cands:
+            i = valid_il_id(c)
+            if i and i != "000000000":
+                out.setdefault(i, d["entity_ID"])
+                break
+    return out
+
+
+def parse_person(payload) -> dict:
+    p = (payload.get("personalDataList") or [{}])[0]
+    e = p.get("entity") or {}
+    ci = p.get("entityContactInfo") or {}
+    return {
+        "ssn": valid_il_id(e.get("entity_SSN")) or "",
+        "name": f"{e.get('entity_First_Name', '')} {e.get('entity_Last_Name', '')}".strip(),
+        "phone": ci.get("entity_Mobile_Phone") or ci.get("entity_Phone") or "",
+    }
+
+
+def parse_policies(payload, include_archived=True) -> list[dict]:
+    out = []
+    for w in payload.get("entityItemAndForms") or []:
+        it = w.get("entityItem") or {}
+        archived = it.get("item_Is_Archive") == 1 or it.get("item_Is_Exist") == 0
+        if archived and not include_archived:
+            continue
+        out.append({
+            "company": (it.get("shM_HEVRA") or "").strip(),
+            "type": (it.get("shem_Pol") or it.get("shM_KRN") or "").strip(),
+            "policy_no": (it.get("itemPolNum") or "").strip(),
+            "status": "הסתיימה" if archived else "פעילה",
+            "start": "",
+            "end": iso_date(it.get("itemGenExp")),
+            "premium": digits(str(it.get("itemGenPremia") or "").split(".")[0]) or "",
+            "asset": "",
+        })
+    return out
+
+
 # ---------------------------------------------------------------- CRM access
 class CrmClient:
-    """Wraps a single Playwright browser session against app.smscrm.co.il."""
-
-    def __init__(self, cfg: dict, mock: bool = False, headless: bool | None = None):
-        self.cfg = cfg
-        self.mock = mock
-        self.sel = cfg["selectors"]
+    def __init__(self, cfg: dict, mock=False, debug=False, headless=None):
+        self.cfg, self.mock, self.debug = cfg, mock, debug
         self.headless = cfg.get("headless", True) if headless is None else headless
+        self.base = cfg["base_url"].rstrip("/")
+        self.index: dict[str, int] = {}
+        self.index_at = 0.0
         self._pw = self._browser = self._ctx = self._page = None
         if mock:
-            self.mock_db = json.loads((HERE / "mock_data.json").read_text(encoding="utf-8"))
+            self.mock_db = json.loads((RES / "mock_data.json").read_text(encoding="utf-8"))
 
     # -- lifecycle
+    def _launch(self, headless):
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        ch = self.cfg.get("browser_channel", "auto")
+        order = ["chrome", "msedge", None] if ch == "auto" else [None if ch == "chromium" else ch]
+        err = None
+        for c in order:
+            try:
+                return self._pw.chromium.launch(headless=headless, channel=c) if c else self._pw.chromium.launch(headless=headless)
+            except Exception as e:
+                err = e
+        raise RuntimeError(f"No usable browser (Chrome/Edge): {err}")
+
     def start(self):
         if self.mock:
             return
-        from playwright.sync_api import sync_playwright
-        self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(headless=self.headless)
-        state = HERE / self.cfg.get("session_file", "session_state.json")
-        self._ctx = self._browser.new_context(
-            storage_state=str(state) if state.exists() else None, locale="he-IL"
-        )
-        self._ctx.set_default_timeout(self.cfg.get("timeout_ms", 20000))
+        self._browser = self._launch(self.headless)
+        state = HERE / self.cfg["session_file"]
+        if not state.exists():
+            raise RuntimeError("No saved smscrm session. Run: login")
+        self._ctx = self._browser.new_context(storage_state=str(state), locale="he-IL")
+        self._ctx.set_default_timeout(30000)
         self._page = self._ctx.new_page()
-        self.ensure_login()
 
     def close(self):
         for o in (self._ctx, self._browser):
@@ -106,147 +205,75 @@ class CrmClient:
         if self._pw:
             self._pw.stop()
 
-    # -- auth
-    def is_logged_in(self) -> bool:
-        try:
-            return self._page.locator(self.sel["logged_in_marker"]).first.is_visible(timeout=2500)
-        except Exception:
-            return False
-
-    def ensure_login(self):
-        p = self._page
-        p.goto(self.cfg["base_url"] + "/Dashboard", wait_until="domcontentloaded")
-        if self.is_logged_in():
-            return
-        if not (self.cfg["username"] and self.cfg["password"]):
-            raise RuntimeError("Missing SMSCRM_USER / SMSCRM_PASS")
-        log.info("logging in to smscrm")
-        p.goto(self.cfg["login_url"], wait_until="domcontentloaded")
-        p.locator(self.sel["login_user"]).first.fill(self.cfg["username"])
-        p.locator(self.sel["login_pass"]).first.fill(self.cfg["password"])
-        p.locator(self.sel["login_submit"]).first.click()
-        p.wait_for_load_state("networkidle")
-        if not self.is_logged_in():
-            self._snapshot("login_failed")
-            raise RuntimeError("Login failed (2FA/captcha? see snapshots/)")
-        self._ctx.storage_state(path=str(HERE / self.cfg.get("session_file", "session_state.json")))
-        log.info("login ok, session saved")
-
-    # -- lookup
-    def lookup(self, il_id: str) -> dict | None:
-        if self.mock:
-            time.sleep(0.6)  # feel of a real fetch
-            rec = self.mock_db.get(il_id)
-            return json.loads(json.dumps(rec)) if rec else None
-        try:
-            return self._lookup_live(il_id)
-        except Exception as e:
-            log.warning("lookup failed (%s) - re-login and retry once", e)
-            self._snapshot("lookup_error")
-            self.ensure_login()
-            return self._lookup_live(il_id)
-
-    def _lookup_live(self, il_id: str) -> dict | None:
-        p, s = self._page, self.sel
-        captured: list = []
-        api = self.cfg.get("api_capture", {})
-        frag = (api.get("url_contains") or "").lower()
+    # -- page load + capture of the app's own JSON
+    def _open(self, path: str, wanted: list[str], wait_s=15) -> dict[str, list]:
+        got: dict[str, list] = {w: [] for w in wanted}
 
         def on_resp(r):
-            if frag and frag in r.url.lower():
-                try:
-                    captured.append(r.json())
-                except Exception:
-                    pass
+            for w in wanted:
+                if w in r.url:
+                    try:
+                        got[w].append(r.json())
+                    except Exception:
+                        pass
 
-        if frag:
-            p.on("response", on_resp)
+        p = self._page
+        p.on("response", on_resp)
         try:
-            # 1. open customer
-            tpl = self.cfg.get("search_url_template")
-            if tpl:
-                p.goto(tpl.format(id=il_id), wait_until="networkidle")
-            else:
-                box = p.locator(s["search_input"]).first
-                box.fill(il_id)
-                if s.get("search_submit"):
-                    p.locator(s["search_submit"]).first.click()
-                else:
-                    box.press("Enter")
-                p.wait_for_load_state("networkidle")
-            res = p.locator(s["customer_result"]).first
-            if not res.is_visible(timeout=5000):
-                return None
-            res.click()
-            p.wait_for_load_state("networkidle")
-
-            customer = {
-                "name": self._text(s.get("customer_name")),
-                "phone": self._text(s.get("customer_phone")),
-            }
-
-            # 2. policies
-            if s.get("policies_tab"):
-                tab = p.locator(s["policies_tab"]).first
-                if tab.is_visible(timeout=3000):
-                    tab.click()
-                    p.wait_for_load_state("networkidle")
-
-            if captured:
-                policies = self._from_json(captured[-1], api.get("list_path", ""))
-            else:
-                policies = self._from_table(s["policies_table"])
-            return {"customer": customer, "policies": policies}
+            p.goto(self.base + path, wait_until="domcontentloaded")
+            end = time.time() + wait_s
+            while time.time() < end and not all(got.values()):
+                p.wait_for_timeout(250)
+            p.wait_for_timeout(600)  # late duplicates
         finally:
-            if frag:
-                p.remove_listener("response", on_resp)
-
-    def _text(self, selector: str | None) -> str:
-        if not selector:
-            return ""
-        try:
-            return self._page.locator(selector).first.inner_text(timeout=2000).strip()
-        except Exception:
-            return ""
-
-    def _map_key(self, header: str) -> str:
-        h = header.strip()
-        # longest match wins ("מספר פוליסה" before "פוליסה")
-        for k in sorted(self.cfg["column_map"], key=len, reverse=True):
-            if k in h:
-                return self.cfg["column_map"][k]
-        return h
-
-    def _from_table(self, selector: str) -> list[dict]:
-        rows = self._page.eval_on_selector(
-            selector,
-            """t => {
-                const hs = [...t.querySelectorAll('thead th, tr:first-child th')].map(x => x.innerText.trim());
-                return [...t.querySelectorAll('tbody tr')].map(tr =>
-                    Object.fromEntries([...tr.querySelectorAll('td')].map((td,i) => [hs[i] || ('col'+i), td.innerText.trim()])));
-            }""",
-        )
-        return [{self._map_key(k): v for k, v in r.items() if v} for r in rows]
-
-    def _from_json(self, data, path: str) -> list[dict]:
-        for part in [x for x in path.split(".") if x]:
-            data = data[part]
-        if isinstance(data, dict):
-            data = next((v for v in data.values() if isinstance(v, list)), [])
-        return [{self._map_key(str(k)): v for k, v in row.items()} for row in data]
-
-    def _snapshot(self, tag: str):
-        try:
-            d = HERE / "snapshots"
+            p.remove_listener("response", on_resp)
+        if re.search(r"login|account|signin", p.url, re.I):
+            raise RuntimeError("smscrm session expired. Run: login")
+        if self.debug:
+            d = HERE / "debug"
             d.mkdir(exist_ok=True)
-            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-            self._page.screenshot(path=str(d / f"{ts}-{tag}.png"), full_page=True)
-            (d / f"{ts}-{tag}.html").write_text(self._page.content(), encoding="utf-8")
-        except Exception:
-            pass
+            for w, v in got.items():
+                (d / f"{w.split('/')[-1]}.json").write_text(json.dumps(v, ensure_ascii=False, indent=1), encoding="utf-8")
+        return got
+
+    def _refresh_index(self):
+        got = self._open("/entities/EntitiesListGroups", ["Entities/GetEntitiesListByGroup"])
+        idx = {}
+        for payload in got["Entities/GetEntitiesListByGroup"]:
+            idx.update(index_entities(payload))
+        if not idx:
+            raise RuntimeError("Customer list not captured (layout changed?)")
+        self.index, self.index_at = idx, time.time()
+        log.info("customer index: %d", len(idx))
+        self._ctx.storage_state(path=str(HERE / self.cfg["session_file"]))  # keep session fresh
+
+    def lookup(self, il_id: str) -> dict | None:
+        if self.mock:
+            time.sleep(0.6)
+            rec = self.mock_db.get(il_id)
+            return json.loads(json.dumps(rec)) if rec else None
+        stale = time.time() - self.index_at > self.cfg.get("index_ttl_minutes", 20) * 60
+        if stale or il_id not in self.index:
+            self._refresh_index()
+        eid = self.index.get(il_id)
+        if not eid:
+            return None
+        got = self._open(f"/entities/MainContext/{eid}",
+                         ["Entities/GetPersonalData", "Insurance/GetInsuranceItems"])
+        if not got["Entities/GetPersonalData"] or not got["Insurance/GetInsuranceItems"]:
+            raise RuntimeError("Customer page data not captured")
+        person = parse_person(got["Entities/GetPersonalData"][-1])
+        if person["ssn"] and person["ssn"] != il_id:  # paranoia: never show another person's data
+            log.error("SSN mismatch for entity %s", eid)
+            return None
+        ins = max(got["Insurance/GetInsuranceItems"], key=lambda j: len(j.get("entityItemAndForms") or []))
+        return {
+            "customer": {"name": person["name"], "phone": person["phone"], "agent": ""},
+            "policies": parse_policies(ins, self.cfg["portal"].get("include_archived", True)),
+        }
 
 
-# ---------------------------------------------------------------- portal logic (shared by serve/worker)
+# ---------------------------------------------------------------- portal logic
 def handle_request(crm: CrmClient, cfg: dict, raw_id: str, phone4: str) -> tuple[int, dict]:
     il_id = valid_il_id(raw_id)
     if not il_id:
@@ -255,22 +282,50 @@ def handle_request(crm: CrmClient, cfg: dict, raw_id: str, phone4: str) -> tuple
     generic = (404, {"ok": False, "error": "לא נמצאו פרטים התואמים לנתונים שהוזנו"})
     if not rec:
         return generic
-    if cfg.get("portal", {}).get("verify_phone_last4", True):
-        if not phone4 or last4(rec["customer"].get("phone", "")) != re.sub(r"\D", "", phone4):
-            return generic  # same message: don't reveal that the ID exists
-    cust = rec["customer"]
+    if cfg["portal"].get("verify_phone_last4", True):
+        if len(digits(phone4)) != 4 or digits(rec["customer"].get("phone"))[-4:] != digits(phone4):
+            return generic
+    c = rec["customer"]
     log.info("lookup ok id=%s policies=%d", mask_id(il_id), len(rec["policies"]))
     return 200, {
         "ok": True,
-        "customer": {"name": cust.get("name", ""), "id_masked": mask_id(il_id), "agent": cust.get("agent", "")},
+        "customer": {"name": c.get("name", ""), "id_masked": mask_id(il_id), "agent": c.get("agent", "")},
         "policies": rec["policies"],
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
     }
 
 
-# ---------------------------------------------------------------- modes
+# ---------------------------------------------------------------- commands
+def cmd_login(args, cfg):
+    from playwright.sync_api import sync_playwright
+    crm = CrmClient(cfg)
+    b = crm._launch(headless=False)
+    state = HERE / cfg["session_file"]
+    ctx = b.new_context(storage_state=str(state) if state.exists() else None, locale="he-IL")
+    page = ctx.new_page()
+    page.goto(cfg["base_url"] + "/Dashboard")
+    print("\n>>> התחבר/י ל-smscrm בחלון שנפתח. כשהדשבורד מופיע - הסשן נשמר. אפשר לסגור את החלון.\n")
+    saved = False
+    while not page.is_closed():
+        try:
+            page.wait_for_timeout(1500)
+            if "/Dashboard" in page.url or "/entities" in page.url:
+                ctx.storage_state(path=str(state))
+                if not saved:
+                    print("✔ session saved:", state)
+                    saved = True
+        except Exception:
+            break
+    try:
+        b.close()
+    finally:
+        crm._pw and crm._pw.stop()
+    if not saved:
+        print("✖ לא נשמר סשן (לא הגעת לדשבורד)")
+
+
 def cmd_lookup(args, cfg):
-    crm = CrmClient(cfg, mock=args.mock)
+    crm = CrmClient(cfg, mock=args.mock, debug=args.debug)
     crm.start()
     try:
         il = valid_il_id(args.id)
@@ -283,7 +338,7 @@ def cmd_serve(args, cfg):
     crm = CrmClient(cfg, mock=args.mock)
     crm.start()
     hits: dict[str, list[float]] = {}
-    limit = cfg.get("portal", {}).get("rate_limit_per_ip_per_10min", 8)
+    limit = cfg["portal"].get("rate_limit_per_ip_per_10min", 8)
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json; charset=utf-8"):
@@ -303,8 +358,7 @@ def cmd_serve(args, cfg):
         def do_POST(self):
             if urlparse(self.path).path != "/api/lookup":
                 return self._send(404, {"error": "not found"})
-            ip = self.client_address[0]
-            now = time.time()
+            ip, now = self.client_address[0], time.time()
             hits[ip] = [t for t in hits.get(ip, []) if now - t < 600] + [now]
             if len(hits[ip]) > limit:
                 return self._send(429, {"ok": False, "error": "יותר מדי ניסיונות. נסו שוב בעוד מספר דקות"})
@@ -319,9 +373,14 @@ def cmd_serve(args, cfg):
         def log_message(self, *a):
             pass
 
-    # single-threaded on purpose: Playwright sync API must stay on one thread
-    srv = HTTPServer(("127.0.0.1", args.port), H)
-    log.info("portal demo on http://127.0.0.1:%d  (mock=%s)", args.port, args.mock)
+    srv = HTTPServer(("127.0.0.1", args.port), H)  # single thread: Playwright sync API
+    url = f"http://127.0.0.1:{args.port}"
+    log.info("portal on %s  (mock=%s)", url, args.mock)
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -332,8 +391,9 @@ def cmd_serve(args, cfg):
 
 def cmd_worker(args, cfg):
     import requests
-
     w = cfg["worker"]
+    if not w.get("agent_key"):
+        sys.exit("worker.agent_key missing in config.json (WP > Settings > אזור אישי – smscrm)")
     base = w["site_url"].rstrip("/") + "/wp-json/insfm-portal/v1/agent"
     hdr = {"X-Agent-Key": w["agent_key"]}
     crm = CrmClient(cfg, mock=args.mock)
@@ -347,11 +407,10 @@ def cmd_worker(args, cfg):
                 for job in r.json().get("jobs", []):
                     try:
                         code, body = handle_request(crm, cfg, job["id_number"], job.get("phone4", ""))
-                    except Exception as e:
+                    except Exception:
                         log.exception("job %s failed", job["job"])
                         code, body = 502, {"ok": False, "error": "המערכת אינה זמינה כרגע"}
-                    requests.post(f"{base}/jobs/{job['job']}", headers=hdr,
-                                  json={"code": code, "result": body}, timeout=15)
+                    requests.post(f"{base}/jobs/{job['job']}", headers=hdr, json={"code": code, "result": body}, timeout=15)
             except Exception as e:
                 log.warning("poll error: %s", e)
                 time.sleep(10)
@@ -362,62 +421,41 @@ def cmd_worker(args, cfg):
         crm.close()
 
 
-def cmd_recon(args, cfg):
-    """Visible browser. Records JSON responses + HTML/PNG per navigation into recon/."""
-    from playwright.sync_api import sync_playwright
-
-    out = HERE / "recon"
-    out.mkdir(exist_ok=True)
-    n = {"i": 0}
-    with sync_playwright() as pw:
-        b = pw.chromium.launch(headless=False)
-        ctx = b.new_context(locale="he-IL")
-        page = ctx.new_page()
-
-        def on_resp(r):
-            if "json" in (r.headers.get("content-type") or ""):
-                n["i"] += 1
-                try:
-                    (out / f"xhr-{n['i']:04d}.json").write_text(
-                        json.dumps({"url": r.url, "status": r.status, "body": r.json()}, ensure_ascii=False, indent=1),
-                        encoding="utf-8")
-                except Exception:
-                    pass
-
-        page.on("response", on_resp)
-        page.goto(cfg["login_url"])
-        print("\n>>> התחבר/י, פתח/י לקוח לדוגמה ואת לשונית הפוליסות. סגירת הדפדפן = סיום.\n")
-        last_url, last_len = "", 0
-        while not page.is_closed():
-            try:
-                page.wait_for_timeout(1500)
-                html = page.content()
-                # snapshot on URL change or significant DOM change (SPA tabs)
-                if page.url != last_url or abs(len(html) - last_len) > 2000:
-                    last_url, last_len = page.url, len(html)
-                    n["i"] += 1
-                    page.screenshot(path=str(out / f"page-{n['i']:04d}.png"), full_page=True)
-                    (out / f"page-{n['i']:04d}.html").write_text(f"<!-- {page.url} -->\n" + html, encoding="utf-8")
-                    ctx.storage_state(path=str(HERE / cfg.get("session_file", "session_state.json")))
-            except Exception:
-                break
-        try:
-            b.close()
-        except Exception:
-            pass
-    print(f"saved to {out}  - שלח/י את התיקייה (בלי session_state.json) לכיול הסלקטורים")
+def menu() -> list[str]:
+    print("""
+  smscrm agent
+  ------------
+  1  התחברות ל-smscrm (פעם אחת)
+  2  דמו - נתוני דוגמה
+  3  דמו - נתונים אמיתיים מ-smscrm (מקומי בלבד)
+  4  בדיקת לקוח לפי ת.ז (JSON)
+  5  worker - חיבור לאתר
+""")
+    c = input("בחירה: ").strip()
+    if c == "4":
+        return ["lookup", "--id", input("ת.ז: ").strip(), "--debug"]
+    return {"1": ["login"], "2": ["serve", "--mock"], "3": ["serve"], "5": ["worker"]}.get(c, ["serve", "--mock"])
 
 
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("recon")
-    a = sub.add_parser("lookup"); a.add_argument("--id", required=True); a.add_argument("--mock", action="store_true")
+    sub.add_parser("login")
+    a = sub.add_parser("lookup"); a.add_argument("--id", required=True); a.add_argument("--mock", action="store_true"); a.add_argument("--debug", action="store_true")
     a = sub.add_parser("serve"); a.add_argument("--mock", action="store_true"); a.add_argument("--port", type=int, default=8765)
     a = sub.add_parser("worker"); a.add_argument("--mock", action="store_true")
-    args = ap.parse_args()
+    argv = sys.argv[1:] or menu()
+    args = ap.parse_args(argv)
     cfg = load_config()
-    {"recon": cmd_recon, "lookup": cmd_lookup, "serve": cmd_serve, "worker": cmd_worker}[args.cmd](args, cfg)
+    try:
+        {"login": cmd_login, "lookup": cmd_lookup, "serve": cmd_serve, "worker": cmd_worker}[args.cmd](args, cfg)
+    except Exception as e:
+        log.error("%s", e)
+        if FROZEN and not sys.argv[1:]:
+            input("\nEnter לסגירה")
+        raise SystemExit(1)
+    if FROZEN and not sys.argv[1:] and args.cmd == "lookup":
+        input("\nEnter לסגירה")
 
 
 if __name__ == "__main__":
