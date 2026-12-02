@@ -195,7 +195,8 @@ class CrmClient:
         err = None
         for c in order:
             try:
-                return self._pw.chromium.launch(headless=headless, channel=c) if c else self._pw.chromium.launch(headless=headless)
+                kw = {"headless": headless, "timeout": 60000}
+                return self._pw.chromium.launch(channel=c, **kw) if c else self._pw.chromium.launch(**kw)
             except Exception as e:
                 err = e
         raise RuntimeError(f"No usable browser (Chrome/Edge): {err}")
@@ -203,7 +204,9 @@ class CrmClient:
     def start(self):
         if self.mock:
             return
+        log.info("starting browser (headless=%s)", self.headless)
         self._browser = self._launch(self.headless)
+        log.info("browser ok")
         state = HERE / self.cfg["session_file"]
         if not state.exists():
             raise RuntimeError("No saved smscrm session. Run option 1 (login)")
@@ -234,6 +237,7 @@ class CrmClient:
 
         p = self._page
         p.on("response", on_resp)
+        log.info("open %s", path)
         try:
             p.goto(self.base + path, wait_until="domcontentloaded")
             end = time.time() + wait_s
@@ -242,6 +246,7 @@ class CrmClient:
             p.wait_for_timeout(600)  # late duplicates
         finally:
             p.remove_listener("response", on_resp)
+        log.info("  url=%s captured=%s", p.url, {k.split('/')[-1]: len(v) for k, v in got.items()})
         if re.search(r"login|account|signin", p.url, re.I):
             raise RuntimeError("smscrm session expired. Run: login")
         if self.debug:
@@ -535,7 +540,7 @@ def main():
     try:
         {"login": cmd_login, "lookup": cmd_lookup, "serve": cmd_serve, "worker": cmd_worker}[args.cmd](args, cfg)
     except Exception as e:
-        log.error("%s", e)
+        log.exception("failed: %s", e)
         if FROZEN and not sys.argv[1:]:
             input("\nPress Enter to close")
         raise SystemExit(1)
