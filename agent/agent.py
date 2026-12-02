@@ -38,6 +38,11 @@ if os.name == "nt":  # UTF-8 console code page
         import ctypes
         ctypes.windll.kernel32.SetConsoleOutputCP(65001)
         ctypes.windll.kernel32.SetConsoleCP(65001)
+        # disable QuickEdit: a mouse click in the console must not pause the agent
+        _h = ctypes.windll.kernel32.GetStdHandle(-10)
+        _m = ctypes.c_uint32()
+        if ctypes.windll.kernel32.GetConsoleMode(_h, ctypes.byref(_m)):
+            ctypes.windll.kernel32.SetConsoleMode(_h, (_m.value & ~0x0040) | 0x0080)
     except Exception:
         pass
 
