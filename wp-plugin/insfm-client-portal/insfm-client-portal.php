@@ -2,7 +2,7 @@
 /**
  * Plugin Name: INSFM Client Portal (smscrm bridge)
  * Description: אזור אישי ללקוחות – צפייה בפוליסות. האתר מייצר בקשות בתור, הסוכן במחשב Windows שולף מ-smscrm ומחזיר תשובה. שורטקוד: [insfm_client_portal]
- * Version: 0.1.0
+ * Version: 0.1.1
  * Author: Avi
  * Requires PHP: 7.4
  */
@@ -15,6 +15,7 @@ final class INSFM_Client_Portal {
     const JOB_TTL   = 300;                    // seconds a job (and its result) lives
     const RATE_MAX  = 8;                      // lookups per IP per window
     const RATE_WIN  = 600;
+    const PATH      = 'my-policies';           // portal URL: /my-policies/
 
     public static function init() {
         register_activation_hook(__FILE__, [__CLASS__, 'activate']);
@@ -22,7 +23,7 @@ final class INSFM_Client_Portal {
         add_action('admin_menu', [__CLASS__, 'menu']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_action('init', function () { add_rewrite_tag('%insfm-portal%', '1'); });
-        add_action('template_redirect', [__CLASS__, 'serve_portal']);
+        add_action('init', [__CLASS__, 'serve_portal'], 0);
         add_shortcode('insfm_client_portal', [__CLASS__, 'shortcode']);
     }
 
@@ -137,7 +138,9 @@ final class INSFM_Client_Portal {
 
     /* ------------------------------------------------------------ portal page */
     public static function serve_portal() {
-        if (get_query_var('insfm-portal') !== '1' && !isset($_GET['insfm-portal'])) return;
+        $path = trim((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/');
+        if ($path !== self::PATH && !isset($_GET['insfm-portal'])) return;
+        status_header(200);
         nocache_headers();
         header('X-Robots-Tag: noindex, nofollow');
         header('X-Frame-Options: SAMEORIGIN');
@@ -153,7 +156,7 @@ final class INSFM_Client_Portal {
 
     public static function shortcode($atts) {
         $a   = shortcode_atts(['height' => '1000'], $atts);
-        $src = esc_url(add_query_arg('insfm-portal', '1', home_url('/')));
+        $src = esc_url(home_url('/' . self::PATH . '/'));
         return '<iframe src="' . $src . '" title="האזור האישי" style="width:100%;border:0;min-height:' . (int) $a['height'] . 'px" loading="lazy"></iframe>';
     }
 
@@ -174,7 +177,7 @@ final class INSFM_Client_Portal {
 
     public static function settings_page() {
         $s = get_option(self::OPT, []);
-        $portal = add_query_arg('insfm-portal', '1', home_url('/'));
+        $portal = home_url('/' . self::PATH . '/');
         ?>
         <div class="wrap" dir="rtl">
             <h1>אזור אישי – גשר smscrm</h1>

@@ -32,9 +32,9 @@
 ## Production
 1. להעלות `wp-plugin/insfm-client-portal` ל-`wp-content/plugins`, להפעיל.
 2. הגדרות → "אזור אישי – smscrm": להעתיק מפתח סוכן ל-`config.json → worker.agent_key`, למלא וואטסאפ סוכן.
-3. דף באתר עם `[insfm_client_portal]` (או קישור ישיר `/?insfm-portal=1`).
+3. דף באתר עם `[insfm_client_portal]` (או קישור ישיר `/my-policies/`).
 4. במחשב: `smscrm-agent.exe worker`. להפעלה עם Windows: Task Scheduler → At log on → `smscrm-agent.exe worker`.
-5. uPress: להחריג `/?insfm-portal=1` ו-`/wp-json/insfm-portal/*` מקאש.
+5. uPress: להחריג `/my-policies/` ו-`/wp-json/insfm-portal/*` מקאש.
 
 ## אבטחה / פרטיות
 - ת.ז נבדקת בספרת ביקורת; 4 ספרות טלפון מאומתות מול ה-CRM; אותה הודעת שגיאה לת.ז לא קיימת וטלפון שגוי.

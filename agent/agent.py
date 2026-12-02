@@ -580,18 +580,32 @@ def cmd_serve(args, cfg):
 def cmd_worker(args, cfg):
     import requests
     w = cfg["worker"]
-    if not w.get("agent_key"):
-        sys.exit("worker.agent_key missing in config.json (WP > Settings > smscrm portal)")
+    if not w.get("agent_key") or w["agent_key"].startswith("CHANGE-ME"):
+        print("\nAgent key needed: WordPress > Settings > 'אזור אישי – smscrm' > copy the key.")
+        key = input("Paste the agent key here and press Enter: ").strip()
+        if len(key) < 20:
+            raise RuntimeError("Invalid key")
+        w["agent_key"] = key
+        cp = HERE / "config.json"
+        cur = json.loads(cp.read_text(encoding="utf-8")) if cp.exists() else {}
+        cur.setdefault("worker", {}).update({"agent_key": key, "site_url": w["site_url"]})
+        cp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("[OK] key saved to config.json\n")
     base = w["site_url"].rstrip("/") + "/wp-json/insfm-portal/v1/agent"
     hdr = {"X-Agent-Key": w["agent_key"]}
     ensure_session(cfg, args.mock)
     crm = CrmClient(cfg, mock=args.mock)
     crm.start()
     log.info("worker polling %s every %ss (mock=%s)", base, w.get("poll_seconds", 3), args.mock)
+    print("\n[OK] Worker running. Keep this window open (minimize it). Customers can use the website now.\n")
     try:
         while True:
             try:
                 r = requests.get(base + "/jobs", headers=hdr, timeout=15)
+                if r.status_code == 401:
+                    log.error("website rejected the agent key (401) - fix worker.agent_key in config.json")
+                    time.sleep(30)
+                    continue
                 r.raise_for_status()
                 for job in r.json().get("jobs", []):
                     try:
