@@ -554,7 +554,11 @@ def cmd_serve(args, cfg):
         def log_message(self, *a):
             pass
 
-    srv = HTTPServer(("127.0.0.1", args.port), H)  # single thread: Playwright sync API
+    HTTPServer.allow_reuse_address = False  # Windows would otherwise let two agents share the port
+    try:
+        srv = HTTPServer(("127.0.0.1", args.port), H)
+    except OSError:
+        raise RuntimeError(f"Port {args.port} is busy - another agent window is still open. Close it and retry.")  # single thread: Playwright sync API
     url = f"http://127.0.0.1:{args.port}"
     log.info("portal on %s  (mock=%s)", url, args.mock)
     try:
