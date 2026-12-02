@@ -132,7 +132,8 @@ def index_entities(payload) -> dict[str, int]:
     for d in walk(payload):
         if "entity_ID" not in d:
             continue
-        cands = [v for k, v in d.items() if re.search(r"ssn|tz|teudat|id_?num", k, re.I)]
+        cands = [d["entity_SSN"]] if "entity_SSN" in d else []
+        cands += [v for k, v in d.items() if re.search(r"ssn|tz|teudat|id_?num", k, re.I) and "type" not in k.lower()]
         cands += [v for v in d.values() if isinstance(v, str) and 5 <= len(digits(v)) <= 9 and digits(v) == v.strip()]
         for c in cands:
             i = valid_il_id(c)
@@ -261,6 +262,47 @@ class CrmClient:
         log.info("customer index: %d", len(idx))
         self._ctx.storage_state(path=str(HERE / self.cfg["session_file"]))  # keep session fresh
 
+    def _search_ui(self, il_id: str) -> int | None:
+        """Fallback when the ID is not in the loaded list page: type it in the list search box."""
+        p = self._page
+        hits: list = []
+
+        def on_resp(r):
+            if "Entities/" in r.url:
+                try:
+                    hits.append(r.json())
+                except Exception:
+                    pass
+
+        p.on("response", on_resp)
+        try:
+            if "/entities/EntitiesListGroups" not in p.url:
+                self._open("/entities/EntitiesListGroups", ["Entities/GetEntitiesListByGroup"])
+            box = p.locator("input[placeholder*='חיפוש'], input[type=search]").first
+            for q in (il_id, il_id.lstrip("0")):
+                box.fill("")
+                box.fill(q)
+                box.press("Enter")
+                p.wait_for_timeout(2500)
+                for h in hits:
+                    eid = index_entities(h).get(il_id)
+                    if eid:
+                        self.index[il_id] = eid
+                        return eid
+                row = p.locator("tbody tr", has_text=q).first
+                if row.count():
+                    with p.expect_navigation(url=re.compile(r"/entities/MainContext/\d+"), timeout=10000):
+                        row.locator("td").nth(1).click()
+                    m = re.search(r"/MainContext/(\d+)", p.url)
+                    if m:
+                        self.index[il_id] = int(m.group(1))
+                        return int(m.group(1))
+        except Exception as e:
+            log.warning("ui search failed: %s", e)
+        finally:
+            p.remove_listener("response", on_resp)
+        return None
+
     def lookup(self, il_id: str) -> dict | None:
         if self.mock:
             time.sleep(0.6)
@@ -269,7 +311,7 @@ class CrmClient:
         stale = time.time() - self.index_at > self.cfg.get("index_ttl_minutes", 20) * 60
         if stale or il_id not in self.index:
             self._refresh_index()
-        eid = self.index.get(il_id)
+        eid = self.index.get(il_id) or self._search_ui(il_id)
         if not eid:
             return None
         got = self._open(f"/entities/MainContext/{eid}",
