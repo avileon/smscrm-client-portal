@@ -64,6 +64,7 @@ DEFAULT_CFG = {
     "headless": True,
     "session_file": "session_state.json",
     "index_ttl_minutes": 20,
+    "keepalive_minutes": 3,
     "portal": {"verify_phone_last4": True, "rate_limit_per_ip_per_10min": 8, "include_archived": True},
     "worker": {"site_url": "https://insfm.co.il", "agent_key": "", "poll_seconds": 3},
 }
@@ -201,7 +202,8 @@ class CrmClient:
     # -- lifecycle
     def _launch(self, headless):
         from playwright.sync_api import sync_playwright
-        self._pw = sync_playwright().start()
+        if not self._pw:
+            self._pw = sync_playwright().start()
         ch = self.cfg.get("browser_channel", "auto")
         order = ["chrome", "msedge", None] if ch == "auto" else [None if ch == "chromium" else ch]
         err = None
@@ -225,6 +227,64 @@ class CrmClient:
         self._ctx = self._browser.new_context(storage_state=str(state), locale="he-IL")
         self._ctx.set_default_timeout(30000)
         self._page = self._ctx.new_page()
+        self.last_active = 0.0
+        self.keepalive(force=True)
+
+    # -- session upkeep
+    def _save_state(self):
+        try:
+            self._ctx.storage_state(path=str(HERE / self.cfg["session_file"]))
+        except Exception:
+            pass
+
+    def keepalive(self, force=False):
+        """Touch smscrm every few minutes so the login does not expire while idle."""
+        if self.mock or not self._page:
+            return
+        if not force and time.time() - self.last_active < self.cfg.get("keepalive_minutes", 3) * 60:
+            return
+        try:
+            self._open("/Dashboard", [], quiet=True)
+            self._save_state()
+        except RuntimeError:
+            log.warning("session expired - logging in again")
+            self.relogin()
+
+    def relogin(self):
+        """Auto-login with SMSCRM_USER/SMSCRM_PASS if set, otherwise open a visible window for the user."""
+        user, pwd = os.environ.get("SMSCRM_USER"), os.environ.get("SMSCRM_PASS")
+        state = HERE / self.cfg["session_file"]
+        if user and pwd:
+            p = self._page
+            p.goto(self.base + "/Dashboard", wait_until="domcontentloaded")
+            p.wait_for_timeout(1500)
+            if re.search(r"login", p.url, re.I):
+                p.locator("input[type=password]").first.wait_for(timeout=15000)
+                p.locator("input[type=email], input[type=text], input:not([type])").first.fill(user)
+                p.locator("input[type=password]").first.fill(pwd)
+                p.locator("input[type=password]").first.press("Enter")
+                for _ in range(40):
+                    p.wait_for_timeout(500)
+                    if urlparse(p.url).hostname == urlparse(self.base).hostname and not re.search(r"login", p.url, re.I):
+                        break
+            if not re.search(r"login", p.url, re.I):
+                self._save_state()
+                self.last_active = time.time()
+                log.info("auto re-login ok")
+                return
+            log.warning("auto re-login failed - opening a login window")
+        print("\n*** smscrm login expired. A browser window will open - please log in. ***\n")
+        if not interactive_login(self, self.cfg):
+            raise RuntimeError("Login not completed")
+        try:
+            self._ctx.close()
+        except Exception:
+            pass
+        self._ctx = self._browser.new_context(storage_state=str(state), locale="he-IL")
+        self._ctx.set_default_timeout(30000)
+        self._page = self._ctx.new_page()
+        self._open("/Dashboard", [], quiet=True)
+        self.last_active = time.time()
 
     def close(self):
         for o in (self._ctx, self._browser):
@@ -236,7 +296,7 @@ class CrmClient:
             self._pw.stop()
 
     # -- page load + capture of the app's own JSON
-    def _open(self, path: str, wanted: list[str], wait_s=15) -> dict[str, list]:
+    def _open(self, path: str, wanted: list[str], wait_s=15, quiet=False) -> dict[str, list]:
         got: dict[str, list] = {w: [] for w in wanted}
 
         def on_resp(r):
@@ -249,7 +309,8 @@ class CrmClient:
 
         p = self._page
         p.on("response", on_resp)
-        log.info("open %s", path)
+        if not quiet:
+            log.info("open %s", path)
         try:
             p.goto(self.base + path, wait_until="domcontentloaded")
             end = time.time() + wait_s
@@ -258,9 +319,11 @@ class CrmClient:
             p.wait_for_timeout(600)  # late duplicates
         finally:
             p.remove_listener("response", on_resp)
-        log.info("  url=%s captured=%s", p.url, {k.split('/')[-1]: len(v) for k, v in got.items()})
+        if not quiet:
+            log.info("  url=%s captured=%s", p.url, {k.split('/')[-1]: len(v) for k, v in got.items()})
         if re.search(r"login|account|signin", p.url, re.I):
-            raise RuntimeError("smscrm session expired. Run: login")
+            raise RuntimeError("smscrm session expired")
+        self.last_active = time.time()
         if self.debug:
             d = HERE / "debug"
             d.mkdir(exist_ok=True)
@@ -325,6 +388,15 @@ class CrmClient:
             time.sleep(0.6)
             rec = self.mock_db.get(il_id)
             return json.loads(json.dumps(rec)) if rec else None
+        try:
+            return self._lookup(il_id)
+        except RuntimeError as e:
+            if "expired" not in str(e):
+                raise
+            self.relogin()
+            return self._lookup(il_id)
+
+    def _lookup(self, il_id: str) -> dict | None:
         stale = time.time() - self.index_at > self.cfg.get("index_ttl_minutes", 20) * 60
         if stale or il_id not in self.index:
             self._refresh_index()
@@ -369,9 +441,8 @@ def handle_request(crm: CrmClient, cfg: dict, raw_id: str, phone4: str) -> tuple
 
 
 # ---------------------------------------------------------------- commands
-def cmd_login(args, cfg):
-    from playwright.sync_api import sync_playwright
-    crm = CrmClient(cfg)
+def interactive_login(crm: "CrmClient", cfg) -> bool:
+    """Visible browser; saves the session as soon as a logged-in smscrm page shows, then closes."""
     b = crm._launch(headless=False)
     state = HERE / cfg["session_file"]
     ctx = b.new_context(storage_state=str(state) if state.exists() else None, locale="he-IL")
@@ -386,7 +457,7 @@ def cmd_login(args, cfg):
             page.wait_for_timeout(1500)
             u = urlparse(page.url)
             if u.hostname == urlparse(cfg["base_url"]).hostname and not re.search(r"login|account|signin", page.url, re.I):
-                page.wait_for_timeout(2000)  # let auth cookies settle
+                page.wait_for_timeout(2000)
                 ctx.storage_state(path=str(state))
                 print("[OK] session saved:", state)
                 saved = True
@@ -395,10 +466,19 @@ def cmd_login(args, cfg):
             break
     try:
         b.close()
+    except Exception:
+        pass
+    if not saved:
+        print("[!] No session saved (smscrm was not reached)")
+    return saved
+
+
+def cmd_login(args, cfg):
+    crm = CrmClient(cfg)
+    try:
+        interactive_login(crm, cfg)
     finally:
         crm._pw and crm._pw.stop()
-    if not saved:
-        print("[!] No session saved (dashboard was not reached)")
 
 
 def ensure_session(cfg, mock):
@@ -482,8 +562,11 @@ def cmd_serve(args, cfg):
         webbrowser.open(url)
     except Exception:
         pass
+    srv.timeout = 20
     try:
-        srv.serve_forever()
+        while True:
+            srv.handle_request()   # returns after a request or 20s idle
+            crm.keepalive()
     except KeyboardInterrupt:
         pass
     finally:
@@ -516,6 +599,7 @@ def cmd_worker(args, cfg):
             except Exception as e:
                 log.warning("poll error: %s", e)
                 time.sleep(10)
+            crm.keepalive()
             time.sleep(w.get("poll_seconds", 3))
     except KeyboardInterrupt:
         pass
