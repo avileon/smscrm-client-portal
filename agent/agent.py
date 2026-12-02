@@ -361,16 +361,19 @@ def cmd_login(args, cfg):
     page = ctx.new_page()
     page.goto(cfg["base_url"] + "/Dashboard")
     print("\n>>> A browser window opened. Log in to smscrm there.")
-    print(">>> When the dashboard shows, the session is saved automatically. Then close that window.\n")
+    print(">>> The window closes by itself once you are logged in.\n")
     saved = False
-    while not page.is_closed():
+    deadline = time.time() + 600
+    while not page.is_closed() and time.time() < deadline:
         try:
             page.wait_for_timeout(1500)
-            if "/Dashboard" in page.url or "/entities" in page.url:
+            u = urlparse(page.url)
+            if u.hostname == urlparse(cfg["base_url"]).hostname and not re.search(r"login|account|signin", page.url, re.I):
+                page.wait_for_timeout(2000)  # let auth cookies settle
                 ctx.storage_state(path=str(state))
-                if not saved:
-                    print("[OK] session saved:", state)
-                    saved = True
+                print("[OK] session saved:", state)
+                saved = True
+                break
         except Exception:
             break
     try:
