@@ -1,0 +1,19 @@
+{
+  "123456782": {
+    "customer": { "name": "ישראל ישראלי", "phone": "0501234567", "email": "israel@example.com", "agent": "מעיין" },
+    "policies": [
+      { "company": "הראל", "type": "רכב מקיף", "policy_no": "HR-88213470", "status": "פעילה", "start": "2026-01-01", "end": "2026-12-31", "premium": "312", "asset": "מאזדה 3 · 12-345-67" },
+      { "company": "מגדל", "type": "דירה", "policy_no": "MG-5521093", "status": "פעילה", "start": "2026-03-15", "end": "2027-03-14", "premium": "89", "asset": "רח' הרצל 10, חיפה" },
+      { "company": "הפניקס", "type": "בריאות", "policy_no": "FX-77410023", "status": "פעילה", "start": "2023-06-01", "end": "", "premium": "164", "asset": "" },
+      { "company": "כלל", "type": "חיים / ריסק", "policy_no": "CL-30098211", "status": "פעילה", "start": "2021-09-01", "end": "2041-08-31", "premium": "118", "asset": "סכום ביטוח 1,500,000 ₪" },
+      { "company": "מנורה", "type": "נסיעות לחו\"ל", "policy_no": "MN-T-449120", "status": "הסתיימה", "start": "2026-07-01", "end": "2026-07-14", "premium": "0", "asset": "" }
+    ]
+  },
+  "000000018": {
+    "customer": { "name": "דנה כהן", "phone": "0527654321", "email": "dana@example.com", "agent": "מעיין" },
+    "policies": [
+      { "company": "איילון", "type": "רכב חובה", "policy_no": "AY-1120934", "status": "פעילה", "start": "2026-01-10", "end": "2027-01-09", "premium": "145", "asset": "טויוטה קורולה · 98-765-43" },
+      { "company": "הכשרה", "type": "דירה – מבנה", "policy_no": "HS-662013", "status": "פעילה", "start": "2025-05-01", "end": "2026-04-30", "premium": "61", "asset": "משכנתא – בנק לאומי" }
+    ]
+  }
+}
